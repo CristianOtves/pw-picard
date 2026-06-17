@@ -42,13 +42,17 @@ export class CartPage {
         const zipcodeValue = String(zipcode)
 
         if (await this.hasSelectedZipcode(zipcodeValue)) {
+            if (await this.hasUnavailableProducts()) {
+                throw new Error(`Cart already uses zipcode ${zipcodeValue}, but contains unavailable products`)
+            }
+
             return
         }
 
         let lastError: unknown
 
         for (let attempt = 0; attempt < 2; attempt++) {
-            if (await this.hasSelectedZipcode(zipcodeValue)) {
+            if (await this.hasSelectedZipcode(zipcodeValue) && !await this.hasUnavailableProducts()) {
                 return
             }
 
@@ -60,8 +64,8 @@ export class CartPage {
             try {
                 await this.applyZipcode(zipcodeValue)
                 await expect.poll(
-                    async () => this.hasSelectedZipcode(zipcodeValue),
-                    { message: `Expected cart summary to use zipcode ${zipcodeValue}`, timeout: 12000 }
+                    async () => await this.hasSelectedZipcode(zipcodeValue) && !await this.hasUnavailableProducts(),
+                    { message: `Expected cart summary to use zipcode ${zipcodeValue} with available products`, timeout: 12000 }
                 ).toBeTruthy()
                 return
             } catch (error) {
@@ -113,6 +117,7 @@ export class CartPage {
             }
 
             await this.waitForCartPageReady()
+            await this.assertCartCanProceed()
             await this.ensureMinimumOrderAmountReached()
             await this.ensureDeliverySlotSelected()
 
@@ -165,7 +170,8 @@ export class CartPage {
     }
 
     private async validateService(zipcode: string){
-        const validateServiceButton = this.visibleModal().getByRole('button', { name: 'Valider mon service' }).first()
+        const modal = this.visibleModal()
+        const validateServiceButton = modal.getByRole('button', { name: 'Valider mon service' }).first()
 
         await validateServiceButton.waitFor({ state: 'visible', timeout: 10000 }).catch(() => undefined)
 
@@ -213,6 +219,18 @@ export class CartPage {
         throw new Error('Expected a delivery slot to be selected before checkout')
     }
 
+    private async assertCartCanProceed(){
+        if (await this.hasUnavailableProducts()) {
+            throw new Error('Cart contains unavailable products; choose an available product before clicking Commander')
+        }
+
+        const cartText = await this.page.getByRole('main').innerText().catch(() => '')
+
+        if (/0 produit/i.test(cartText)) {
+            throw new Error('Cart is empty; choose an available product before clicking Commander')
+        }
+    }
+
     private async ensureMinimumOrderAmountReached(){
         for (let attempt = 0; attempt < 12 && await this.hasMinimumOrderWarning(); attempt++) {
             await this.waitForCartPageReady()
@@ -232,7 +250,7 @@ export class CartPage {
     }
 
     private async hasMinimumOrderWarning(){
-        return this.page.evaluate(() => /minimum de 25\s*€.*commander/i.test(document.body.innerText)).catch(() => true)
+        return this.page.evaluate(() => /minimum de \d+\s*€.*commander/i.test(document.body.innerText)).catch(() => true)
     }
 
     private async clickFirstCartAddOrIncreaseButton(){
@@ -319,6 +337,14 @@ export class CartPage {
         const summaryText = await this.orderSummary().innerText().catch(() => '')
 
         return summaryText.includes(zipcode)
+    }
+
+    private async hasUnavailableProducts(){
+        return this.page
+            .getByText(/Certains produits de votre panier sont indisponibles|indisponible/i)
+            .first()
+            .isVisible()
+            .catch(() => false)
     }
 
     private orderSummary(){

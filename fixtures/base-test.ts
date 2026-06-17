@@ -14,7 +14,6 @@ export const test = base.extend({
     }
     await clearBasket(page);
     await use(page);
-    await context.close();
   },
 });
 

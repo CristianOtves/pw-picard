@@ -9,22 +9,12 @@ export class ProductsListingPage {
     constructor(page: Page){
         this.page = page
     }
-
-     async openPdp(index: number){
-        const plpTile = this.page.locator('.pi-product-grid-container').getByRole('link', { name: /^Découvrir / }).nth(index)
-
-        await Promise.all([
-            this.page.waitForURL(/\/produits\//),
-            plpTile.click()
-        ])
-
-    }
+    
 
     async addFirstProductToCart(){
         await this.waitForProductListReady()
         await this.closeDeliveryMethodPopupIfVisible()
 
-        const firstProductName = await this.getFirstProductName()
         let cartProductCount = await this.getCartProductCount()
         let attempts = 0
         const maxAttempts = 5
@@ -33,24 +23,24 @@ export class ProductsListingPage {
             const previousCount = cartProductCount
 
             attempts++
-            await this.addProductAndWaitForMinicartIncrease(firstProductName, previousCount, attempts)
+            await this.addProductAndWaitForMinicartIncrease(previousCount, attempts)
             cartProductCount = await this.getCartProductCount()
         }
 
         expect(cartProductCount).toBeGreaterThanOrEqual(1)
     }
 
-    private async addProductAndWaitForMinicartIncrease(productName: string, previousCount: number, attempt: number){
+    private async addProductAndWaitForMinicartIncrease(previousCount: number, attempt: number){
         for (let retry = 0; retry < 3; retry++) {
             await this.waitForProductListReady()
             await this.closeDeliveryMethodPopupIfVisible(1000)
-            await this.addProductToCart(productName)
+            await this.addFirstAvailableProductToCart()
 
             const deliveryMethodPopupWasClosed = await this.closeDeliveryMethodPopupIfVisible(5000)
 
             if (deliveryMethodPopupWasClosed) {
                 await this.waitForProductListReady()
-                await this.addProductToCart(productName)
+                await this.addFirstAvailableProductToCart()
             }
 
             await this.waitForProductListReady()
@@ -62,7 +52,7 @@ export class ProductsListingPage {
                     return count > previousCount
                 },
                 {
-                    message: `Expected minicart to update after adding the first PLP product ${attempt} time(s)`,
+                    message: `Expected minicart to update after adding an available PLP product ${attempt} time(s)`,
                     timeout: 12000
                 }
             ).toBeTruthy().then(() => true).catch(() => false)
@@ -79,35 +69,39 @@ export class ProductsListingPage {
                 return count > previousCount
             },
             {
-                message: `Expected minicart to update after adding the first PLP product ${attempt} time(s)`,
+                message: `Expected minicart to update after adding an available PLP product ${attempt} time(s)`,
                 timeout: 8000
             }
         ).toBeTruthy()
     }
 
-    private async getFirstProductName(){
-        return this.page
-            .locator('.pi-product-grid-container')
-            .getByRole('link', { name: /^Découvrir / })
-            .first()
-            .getByRole('heading')
-            .first()
-            .innerText()
-    }
+    private async addFirstAvailableProductToCart(){
+        const clicked = await this.page.locator('.pi-product-grid-container').evaluate((grid) => {
+            const buttons = Array.from(grid.querySelectorAll('button'))
+            const button = buttons.find((candidate) => {
+                const label = [
+                    candidate.innerText,
+                    candidate.getAttribute('aria-label'),
+                    candidate.getAttribute('title')
+                ].filter(Boolean).join(' ')
 
-    private async addProductToCart(productName: string){
-        const addToCartButton = this.page.getByRole('button', { name: new RegExp(`^Ajouter au panier ${this.escapeRegExp(productName)}`) }).first()
+                const rect = candidate.getBoundingClientRect()
+                const visible = rect.width > 0 && rect.height > 0
 
-        if (await addToCartButton.isVisible().catch(() => false)) {
-            await expect(addToCartButton).toBeEnabled({ timeout: 10000 })
-            await addToCartButton.click()
-            return
-        }
+                return visible
+                    && !candidate.disabled
+                    && /^(Ajouter au panier|Augmenter la quantité)/i.test(label.trim())
+            })
 
-        const increaseQuantityButton = this.page.getByRole('button', { name: new RegExp(`^Augmenter la quantité de ${this.escapeRegExp(productName)}`) }).first()
+            if (!button) {
+                return false
+            }
 
-        await expect(increaseQuantityButton).toBeEnabled({ timeout: 10000 })
-        await increaseQuantityButton.click()
+            button.click()
+            return true
+        }).catch(() => false)
+
+        expect(clicked).toBeTruthy()
     }
 
     private async getMinicartAmount(){
@@ -129,10 +123,6 @@ export class ProductsListingPage {
         const amount = value.match(/(\d+(?:[,.]\d+)?)\s*€/)?.[1]
 
         return amount ? Number(amount.replace(',', '.')) : 0
-    }
-
-    private escapeRegExp(value: string){
-        return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     }
 
     private async waitForProductListReady(){

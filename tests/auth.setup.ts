@@ -9,12 +9,15 @@ const authFile = path.resolve(__dirname, '../.auth/user.json');
 const baseURL = process.env.BASE_URL ?? 'https://w2cstag.picard.fr/';
 const email = process.env.LOGIN_EMAIL;
 const password = process.env.LOGIN_PASSWORD;
+const accountPageUrl = /(?:mon-compte|Account-Show)/;
 
 if (!email || !password) {
   throw new Error('Missing LOGIN_EMAIL or LOGIN_PASSWORD in .env');
 }
 
 setup('Open homepage, accept cookies and login', async ({ browser }) => {
+  setup.setTimeout(60000);
+
   const authDir = path.dirname(authFile);
   if (!existsSync(authDir)) {
     mkdirSync(authDir, { recursive: true });
@@ -37,7 +40,7 @@ setup('Open homepage, accept cookies and login', async ({ browser }) => {
   }
 
   await page.getByRole('button', { name: 'Mon compte' }).click();
-  await page.waitForURL(/mon-compte-picard/);
+  await page.waitForURL(accountPageUrl);
 
   await page.getByPlaceholder('Votre adresse email').fill(email);
   await page.getByPlaceholder('Votre mot de passe').fill(password);
